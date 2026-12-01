@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"cloud.google.com/go/bigquery"
@@ -33,6 +34,16 @@ type BqStream struct {
 	wq        chan interface{}
 	wqdone    chan struct{}
 	wqcnt     int
+
+	// mu serializes Add's started-check-and-send against Close's channel
+	// close, so Add never sends on a closed channel.
+	mu sync.RWMutex
+
+	// put writes one batch; set by Start (overridable in tests).
+	put func(context.Context, interface{}) error
+
+	// closeClient releases the underlying client; set by Start.
+	closeClient func() error
 }
 
 func (v *BqStream) worker(id int) {
@@ -42,7 +53,7 @@ func (v *BqStream) worker(id int) {
 	}()
 
 	for j := range v.wq {
-		err := v.inserter.Put(context.Background(), j)
+		err := v.put(context.Background(), j)
 		if err != nil {
 			v.logger.Printf("bqstream.Put failed: %v", err)
 		}
@@ -51,13 +62,16 @@ func (v *BqStream) worker(id int) {
 
 // Add puts records to the streamer. It expects a slice of structs that implements
 // the bigquery.ValueSaver interface.
+// Add is safe to call concurrently with Close; records added after Close has
+// started are dropped.
 func (v *BqStream) Add(txns interface{}) {
-	switch {
-	case atomic.LoadInt32(&v.started) != 1:
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if atomic.LoadInt32(&v.started) != 1 {
 		return
-	default:
-		v.wq <- txns
 	}
+
+	v.wq <- txns
 }
 
 type StartInput struct {
@@ -73,7 +87,13 @@ func (v *BqStream) Start(ctx context.Context, in ...StartInput) error {
 	}
 
 	v.inserter = v.client.Dataset(v.dataset).Table(v.table).Inserter()
+	v.put = func(ctx context.Context, src interface{}) error { return v.inserter.Put(ctx, src) }
+	v.closeClient = v.client.Close
+	v.startWorkers(in...)
+	return nil
+}
 
+func (v *BqStream) startWorkers(in ...StartInput) {
 	if len(in) > 0 {
 		if in[0].StreamCount > 0 {
 			v.wqcnt = in[0].StreamCount
@@ -89,20 +109,29 @@ func (v *BqStream) Start(ctx context.Context, in ...StartInput) error {
 	}
 
 	atomic.StoreInt32(&v.started, 1)
-	return nil
 }
 
-// Close stops all streaming goroutines and closes the BigQuery connection.
+// Close stops accepting new records, waits for the workers to write all queued
+// records, then closes the BigQuery connection.
 func (v *BqStream) Close() {
+	v.mu.Lock()
 	if atomic.LoadInt32(&v.started) != 1 {
+		v.mu.Unlock()
 		return
 	}
 
 	atomic.StoreInt32(&v.started, 0)
-	v.client.Close()
-	close(v.wq)
+	close(v.wq) // no Add can be mid-send here since we hold the write lock
+	v.mu.Unlock()
+
+	// Workers drain whatever is still queued, then exit.
 	for i := 0; i < v.wqcnt; i++ {
 		<-v.wqdone
+	}
+
+	// Only close the client after all pending Puts have finished.
+	if v.closeClient != nil {
+		v.closeClient()
 	}
 }
 
