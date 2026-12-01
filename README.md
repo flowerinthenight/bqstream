@@ -7,10 +7,21 @@
 
 A simple wrapper library for streaming data to BigQuery. By default, it will create streaming goroutines equal to the number of cores it's running on.
 
-At the moment, authentication is done by providing the following environment variable:
-```
-GOOGLE_APPLICATION_CREDENTIALS=/path/to/service/account/file.json
-```
+## Authentication
+
+The library uses [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials), so no credentials are passed in code. ADC looks for credentials in this order:
+
+1. The `GOOGLE_APPLICATION_CREDENTIALS` environment variable, pointing to a credentials file (service account key, workload identity federation config, etc.):
+   ```
+   GOOGLE_APPLICATION_CREDENTIALS=/path/to/credentials.json
+   ```
+2. Your local user credentials, set up with:
+   ```
+   gcloud auth application-default login
+   ```
+3. The attached service account when running on Google Cloud (GKE Workload Identity, Cloud Run, GCE, etc.).
+
+The identity needs permission to insert rows into the target table, for example the `roles/bigquery.dataEditor` role on the dataset.
 
 ## Usage
 
@@ -32,11 +43,21 @@ func (d *Data) Save() (map[string]bigquery.Value, string, error) {
 }
 
 // Create a streamer for a table in Tokyo region.
-streamer = bqstream.New("project01", "asia-northeast1", "dataset01", "table01")
+streamer := bqstream.New("project01", "asia-northeast1", "dataset01", "table01")
+
+// Start the streaming goroutines. Add() is a no-op until Start() succeeds.
+err := streamer.Start(context.Background())
+if err != nil {
+	log.Fatal(err)
+}
+
+// Close stops intake, waits for all queued data to be written, then closes
+// the BigQuery client. Call it before exiting so queued data isn't lost.
+defer streamer.Close()
 
 // Stream the data.
 streamer.Add([]*Data{
-	&Data{
+	{
 		Key:   "samplekey",
 		Value: "samplevalue",
 	},
