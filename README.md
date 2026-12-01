@@ -1,4 +1,4 @@
-![main](https://github.com/flowerinthenight/bqstream/workflows/main/badge.svg)
+[![main](https://github.com/flowerinthenight/bqstream/actions/workflows/main.yml/badge.svg)](https://github.com/flowerinthenight/bqstream/actions/workflows/main.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/flowerinthenight/bqstream.svg)](https://pkg.go.dev/github.com/flowerinthenight/bqstream)
 
 **NOTE: BigQuery recommends using its [Storage Write API](https://cloud.google.com/bigquery/docs/write-api) instead of its legacy streaming API which this library uses.**
