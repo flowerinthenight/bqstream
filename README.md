@@ -7,10 +7,21 @@
 
 A simple wrapper library for streaming data to BigQuery. By default, it will create streaming goroutines equal to the number of cores it's running on.
 
-At the moment, authentication is done by providing the following environment variable:
-```
-GOOGLE_APPLICATION_CREDENTIALS=/path/to/service/account/file.json
-```
+## Authentication
+
+The library uses [Application Default Credentials (ADC)](https://cloud.google.com/docs/authentication/application-default-credentials), so no credentials are passed in code. ADC looks for credentials in this order:
+
+1. The `GOOGLE_APPLICATION_CREDENTIALS` environment variable, pointing to a credentials file (service account key, workload identity federation config, etc.):
+   ```
+   GOOGLE_APPLICATION_CREDENTIALS=/path/to/credentials.json
+   ```
+2. Your local user credentials, set up with:
+   ```
+   gcloud auth application-default login
+   ```
+3. The attached service account when running on Google Cloud (GKE Workload Identity, Cloud Run, GCE, etc.).
+
+The identity needs permission to insert rows into the target table, for example the `roles/bigquery.dataEditor` role on the dataset.
 
 ## Usage
 
