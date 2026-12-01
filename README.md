@@ -43,11 +43,21 @@ func (d *Data) Save() (map[string]bigquery.Value, string, error) {
 }
 
 // Create a streamer for a table in Tokyo region.
-streamer = bqstream.New("project01", "asia-northeast1", "dataset01", "table01")
+streamer := bqstream.New("project01", "asia-northeast1", "dataset01", "table01")
+
+// Start the streaming goroutines. Add() is a no-op until Start() succeeds.
+err := streamer.Start(context.Background())
+if err != nil {
+	log.Fatal(err)
+}
+
+// Close stops intake, waits for all queued data to be written, then closes
+// the BigQuery client. Call it before exiting so queued data isn't lost.
+defer streamer.Close()
 
 // Stream the data.
 streamer.Add([]*Data{
-	&Data{
+	{
 		Key:   "samplekey",
 		Value: "samplevalue",
 	},
